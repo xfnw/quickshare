@@ -12,9 +12,10 @@ use axum::{
 };
 use std::{
     collections::BTreeMap,
+    ffi::OsStr,
     fs::{self, File},
     include_str,
-    io::prelude::*,
+    io::{prelude::*, ErrorKind},
     net::SocketAddr,
     path::{Component, Path as StdPath, PathBuf},
     pin::Pin,
@@ -123,12 +124,27 @@ async fn root() -> Html<&'static str> {
     Html(include_str!("form.html"))
 }
 
+fn split_dot_inclusive(inp: &OsStr) -> (&OsStr, &OsStr) {
+    // TODO: use OsStr::split_at once stabilized
+    let bytes = inp.as_encoded_bytes();
+    let pos = bytes.iter().position(|&b| b == b'.').unwrap_or(bytes.len());
+    let left = &bytes[..pos];
+    let right = &bytes[pos..];
+
+    // SAFETY: subslice of bytes originated from OsStr::as_encoded_bytes,
+    // split immediately before a valid UTF-8 substring (".")
+    let left = unsafe { OsStr::from_encoded_bytes_unchecked(left) };
+    let right = unsafe { OsStr::from_encoded_bytes_unchecked(right) };
+
+    (left, right)
+}
+
 macro_rules! unwrap_or_bad {
     ($ex:expr) => {
         match $ex {
             Ok(v) => v,
             Err(e) => {
-                eprintln!("error {:?}", e);
+                eprintln!("error {e:?}");
                 return Err((StatusCode::BAD_REQUEST, format!("{e}\n")));
             }
         }
@@ -144,12 +160,32 @@ async fn upload(
             continue;
         }
 
-        let name = sanitize_path(field.file_name().unwrap_or("untitled"));
+        let mut name = sanitize_path(field.file_name().unwrap_or("untitled"));
         if let Some(parent) = name.parent() {
             unwrap_or_bad!(fs::create_dir_all(parent));
         }
 
-        let mut file = unwrap_or_bad!(File::create_new(&name));
+        let (name_prefix, name_suffix) =
+            split_dot_inclusive(name.file_name().unwrap_or("".as_ref()));
+        let (name_prefix, name_suffix) = (name_prefix.to_owned(), name_suffix.to_owned());
+        let mut tries = 0u64;
+
+        let mut file = loop {
+            match File::create_new(&name) {
+                Ok(f) => break f,
+                Err(e) if e.kind() == ErrorKind::AlreadyExists => (),
+                Err(e) => {
+                    eprintln!("error {e:?}");
+                    return Err((StatusCode::INTERNAL_SERVER_ERROR, format!("{e}\n")));
+                }
+            };
+            tries += 1;
+            let mut new = name_prefix.to_owned();
+            new.push(format!("_{tries}"));
+            new.push(&name_suffix);
+            name.set_file_name(new);
+        };
+
         while let Some(chunk) = unwrap_or_bad!(field.chunk().await) {
             unwrap_or_bad!(file.write_all(&chunk));
         }

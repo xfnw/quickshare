@@ -13,15 +13,16 @@ use axum::{
 use std::{
     collections::BTreeMap,
     ffi::OsStr,
-    fs::{self, File},
     include_str,
-    io::{prelude::*, ErrorKind},
+    io::ErrorKind,
     net::SocketAddr,
     path::{Component, Path as StdPath, PathBuf},
     pin::Pin,
     sync::Arc,
 };
 use tokio::{
+    fs::{self, File},
+    io::AsyncWriteExt,
     net::TcpListener,
     sync::{mpsc, oneshot, Mutex, MutexGuard},
 };
@@ -162,7 +163,7 @@ async fn upload(
 
         let mut name = sanitize_path(field.file_name().unwrap_or("untitled"));
         if let Some(parent) = name.parent() {
-            unwrap_or_bad!(fs::create_dir_all(parent));
+            unwrap_or_bad!(fs::create_dir_all(parent).await);
         }
 
         let (name_prefix, name_suffix) =
@@ -171,7 +172,7 @@ async fn upload(
         let mut tries = 0u64;
 
         let mut file = loop {
-            match File::create_new(&name) {
+            match File::create_new(&name).await {
                 Ok(f) => break f,
                 Err(e) if e.kind() == ErrorKind::AlreadyExists => (),
                 Err(e) => {
@@ -187,7 +188,7 @@ async fn upload(
         };
 
         while let Some(chunk) = unwrap_or_bad!(field.chunk().await) {
-            unwrap_or_bad!(file.write_all(&chunk));
+            unwrap_or_bad!(file.write_all(&chunk).await);
         }
 
         eprintln!("received {name:?}");
@@ -213,14 +214,14 @@ async fn upload_put(
 ) -> Result<String, (StatusCode, String)> {
     let name = sanitize_path(&name);
     if let Some(parent) = name.parent() {
-        unwrap_or_bad!(fs::create_dir_all(parent));
+        unwrap_or_bad!(fs::create_dir_all(parent).await);
     }
 
-    let mut file = unwrap_or_bad!(File::create_new(&name));
+    let mut file = unwrap_or_bad!(File::create_new(&name).await);
     let mut stream = body.into_data_stream();
     while let Some(chunk) = stream.next().await {
         let chunk = unwrap_or_bad!(chunk);
-        unwrap_or_bad!(file.write_all(&chunk));
+        unwrap_or_bad!(file.write_all(&chunk).await);
     }
 
     eprintln!("received {name:?}");

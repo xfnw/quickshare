@@ -8,6 +8,14 @@
 		*    { margin: 0; padding: .5em }
 		pre  { margin-top: 6em; text-align: center }
 	</style>
+	<script>
+		document.addEventListener("paste", e => {
+			if (!e.clipboardData.files.length) return;
+			e.preventDefault();
+			document.getElementById("file").files = e.clipboardData.files;
+			document.getElementById("form").submit();
+		});
+	</script>
 </head>
 <body>
 <figure>
@@ -21,8 +29,8 @@
 	</figcaption>
 </figure>
 <pre>
-<form action=/ method=post enctype=multipart/form-data>
-<input type=file name=file role=button aria-label="file upload">
+<form id=form action=/ method=post enctype=multipart/form-data>
+<input type=file id=file name=file role=button aria-label="file upload">
 <input type=submit value=upload>
 </form>
 </pre>
